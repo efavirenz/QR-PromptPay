@@ -2,7 +2,7 @@
 <html lang="en" data-theme="blue" data-mode="text">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-IRub8Ix5QDK/WUX6w7fiRB1N+hr6MzdF8TjNmA6Xw9I='; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-jVCZiTxRWy9jbm50UwpGCrcKpVSAMxNDPhX2Z0TtGDc='; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self';">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>QR &amp; PromptPay</title>
   <meta name="description" content="Free, fast and private QR code generator with PromptPay support. Works offline and can be installed on your phone.">
@@ -21,8 +21,16 @@
   <script>
     try {
       var de = document.documentElement, ls = window.localStorage;
+      var bg = {
+        blue: '#eaf2ff', green: '#e8f6ec', purple: '#f3ecff', orange: '#fff0e0', pink: '#fde9f1',
+        midnight: '#0a1226', forest: '#0a1a10', plum: '#170c20', ember: '#1c0e08', charcoal: '#121214'
+      };
       var t = ls.getItem('qr-generator-theme');
-      if (t && /^(blue|green|purple|orange|pink|midnight|forest|plum|ember|charcoal)$/.test(t)) de.setAttribute('data-theme', t);
+      if (t && Object.prototype.hasOwnProperty.call(bg, t)) {
+        de.setAttribute('data-theme', t);
+        var mt = document.querySelector('meta[name="theme-color"]');
+        if (mt) mt.setAttribute('content', bg[t]);
+      }
       var l = ls.getItem('qr-generator-lang');
       if (l !== 'en' && l !== 'th') {
         var nav = (navigator.languages && navigator.languages[0]) || navigator.language || '';
@@ -45,7 +53,7 @@
       </svg>
     </button>
 
-    <button id="versionBtn" class="ver-btn" type="button" aria-label="App version. Tap to check for updates.">v2.2</button>
+    <button id="versionBtn" class="ver-btn" type="button" aria-label="App version. Tap to check for updates.">v2.3</button>
   </header>
 
   <main class="app" id="main">
@@ -79,7 +87,7 @@
                  autocomplete="off" autocapitalize="off" spellcheck="false"
                  placeholder="10, 13 or 15 digits" data-i18n-attr="placeholder:pp.targetPlaceholder"
                  aria-describedby="ppTargetInfo ppTargetWarn">
-          <p id="ppTargetInfo" class="field-info"></p>
+          <p id="ppTargetInfo" class="field-info" role="status" aria-live="polite"></p>
           <p id="ppTargetWarn" class="field-warn" role="status" aria-live="polite" hidden></p>
         </div>
 
@@ -108,8 +116,8 @@
                 data-i18n-attr="aria-label:qr.btnLabel">
           <img id="qrImg" alt="Generated QR code" data-i18n-attr="alt:qr.alt" width="280" height="280">
         </button>
-        <div id="popover" class="popover" role="menu" hidden>
-          <button id="popDownload" class="popover-item" type="button" role="menuitem" data-i18n="pop.download">Download QR Code</button>
+        <div id="popover" class="popover" hidden>
+          <button id="popDownload" class="popover-item" type="button" data-i18n="pop.download">Download QR Code</button>
         </div>
       </div>
 

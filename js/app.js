@@ -162,7 +162,7 @@
     },
 
     th: {
-      'app.title': 'คิวอาร์และพร้อมเพย์',
+      'app.title': 'QR & PromptPay',
       'app.desc': 'ตัวสร้าง QR Code ฟรี เร็ว และเป็นส่วนตัว รองรับ PromptPay ใช้งานออฟไลน์และติดตั้งบนมือถือได้',
       'menu.open': 'เปิดเมนู',
       'menu.close': 'ปิดเมนู',
@@ -268,6 +268,7 @@
     Array.prototype.forEach.call(document.querySelectorAll('[data-i18n-attr]'), function (node) {
       node.getAttribute('data-i18n-attr').split(';').forEach(function (pair) {
         var i = pair.indexOf(':');
+        if (i <= 0) return;
         node.setAttribute(pair.slice(0, i), t(pair.slice(i + 1)));
       });
     });
@@ -279,8 +280,10 @@
     renderError();
     renderTargetInfo();
     renderResult();
-    el.versionBtn.textContent = 'v' + APP_VERSION;
-    el.versionBtn.setAttribute('aria-label', t('ver.aria', { v: 'v' + APP_VERSION }));
+    if (el.versionBtn) {
+      el.versionBtn.textContent = 'v' + APP_VERSION;
+      el.versionBtn.setAttribute('aria-label', t('ver.aria', { v: 'v' + APP_VERSION }));
+    }
   }
 
   function setLang(next, persist) {
@@ -312,9 +315,11 @@
   }
   function lsDel(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } }
 
-  /* The target is remembered only when it cannot be a national ID (or a piece of one):
-     a complete 10-digit phone number (it must start with 0, IDs never do) or a 15-digit
-     e-Wallet ID. A 13-digit ID — and the 11–12 digits typed on the way to it — is never stored. */
+  /* The target is remembered only on Generate (and update reload) when it cannot be a
+     national ID: a complete 10-digit phone number starting with 0, or a 15-digit e-Wallet
+     ID. It is never persisted on keystrokes, and a 13-digit national ID (including special
+     registration IDs starting with 0) — or 11–14 digits typed on the way to it — is never
+     stored. */
   function isRememberableTarget(d) {
     return (d.length === 10 && d.charAt(0) === '0') || d.length === 15;
   }
@@ -329,7 +334,8 @@
     if (isRememberableTarget(d)) lsSet(KEY.ppTarget, d); else lsDel(KEY.ppTarget);
   }
   function persistAmount() {
-    if (el.ppAmount.value) lsSet(KEY.ppAmount, el.ppAmount.value); else lsDel(KEY.ppAmount);
+    var raw = el.ppAmount.value;
+    if (raw && parseAmount(raw).ok) lsSet(KEY.ppAmount, raw); else lsDel(KEY.ppAmount);
   }
   function persistInputs() { persistText(); persistTarget(); persistAmount(); }
 
@@ -347,7 +353,13 @@
     var target = filterDigits(lsGet(KEY.ppTarget) || '');
     if (isRememberableTarget(target)) el.ppTarget.value = target; else lsDel(KEY.ppTarget);
 
-    el.ppAmount.value = filterAmount(lsGet(KEY.ppAmount) || '');
+    var savedAmt = filterAmount(lsGet(KEY.ppAmount) || '');
+    if (savedAmt && parseAmount(savedAmt).ok) {
+      el.ppAmount.value = savedAmt;
+    } else {
+      el.ppAmount.value = '';
+      lsDel(KEY.ppAmount);
+    }
   }
 
   /* ======================================================================
@@ -366,8 +378,7 @@
     if (bg && metaTheme) metaTheme.setAttribute('content', bg);
 
     var isDark = ['midnight', 'forest', 'plum', 'ember', 'charcoal'].indexOf(name) !== -1;
-    var metaApple = el.metaAppleStatus || document.getElementById('metaAppleStatus');
-    if (metaApple) metaApple.setAttribute('content', isDark ? 'black-translucent' : 'default');
+    if (el.metaAppleStatus) el.metaAppleStatus.setAttribute('content', isDark ? 'black-translucent' : 'default');
 
     if (persist) lsSet(KEY.theme, name);
   }
@@ -392,54 +403,60 @@
      Input filters
      ====================================================================== */
   function filterDigits(s) {
-    var d = String(s)
+    return String(s)
       .replace(/[๐-๙]/g, function (ch) { return String(ch.charCodeAt(0) - 0x0E50); })   // Thai digits → 0-9
-      .replace(/\D/g, '');
-    // Auto-normalise international Thai mobile numbers (e.g. +66812345678 -> 0812345678)
-    if (d.length === 11 && d.indexOf('66') === 0) {
-      d = '0' + d.slice(2);
+      .replace(/\D/g, '')
+      .slice(0, 15);
+  }
+
+  /* Normalise international Thai phone numbers (+66 / 66 / 0066) only on explicit +,
+     bulk paste/drop, or Generate time — never mid-typing bare digits (prevents mutating
+     a 13-digit national ID or 15-digit e-Wallet starting with 66). */
+  function normaliseTarget(raw, allowBare) {
+    var trimmed = String(raw)
+      .replace(/[๐-๙]/g, function (ch) { return String(ch.charCodeAt(0) - 0x0E50); })
+      .replace(/^\s+|\s+$/g, '');
+    var hasPlus = trimmed.charAt(0) === '+';
+    var d = trimmed.replace(/\D/g, '');
+    if (hasPlus && /^66[2-9]\d{8}$/.test(d)) return '0' + d.slice(2);
+    if (allowBare) {
+      if (/^66[2-9]\d{8}$/.test(d)) return '0' + d.slice(2);
+      if (/^0066[2-9]\d{8}$/.test(d)) return '0' + d.slice(4);
     }
     return d.slice(0, 15);
   }
 
-  /* digits and at most one ".", max 2 decimals, max 7 integer digits (→ 9,999,999.99).
-     Handles European decimal commas and standard thousands separators safely. */
+  /* Non-destructive amount filter: convert Thai digits and strip whitespace only.
+     Strict comma disambiguation, dot validation, leading-zero collapsing and bounds
+     checking happen on the complete string in parseAmount(). */
   function filterAmount(s) {
-    s = String(s).replace(/[๐-๙]/g, function (ch) { return String(ch.charCodeAt(0) - 0x0E50); });
-    var hasComma = s.indexOf(',') !== -1;
-    var hasDot = s.indexOf('.') !== -1;
-    if (hasComma && hasDot) {
-      if (s.indexOf(',') < s.indexOf('.')) {
-        s = s.replace(/,/g, '');
-      } else {
-        s = s.replace(/\./g, '').replace(/,/g, '.');
-      }
-    } else if (hasComma) {
-      if (/,\d{3}(?!\d)/.test(s) || /,\d{3}$/.test(s)) {
-        s = s.replace(/,/g, '');
-      } else {
-        s = s.replace(/,/g, '.');
-      }
-    }
-    s = s.replace(/[^0-9.]/g, '');
-    var dot = s.indexOf('.');
-    if (dot === -1) return s.slice(0, MAX_AMOUNT_INT_DIGITS);
-    return s.slice(0, dot).slice(0, MAX_AMOUNT_INT_DIGITS) + '.' + s.slice(dot + 1).replace(/\./g, '').slice(0, 2);
+    return String(s)
+      .replace(/[๐-๙]/g, function (ch) { return String(ch.charCodeAt(0) - 0x0E50); })
+      .replace(/\s+/g, '');
   }
 
   /* Filter while typing / pasting and keep the caret where the user expects it */
-  function bindFilter(input, filter, after) {
-    input.addEventListener('input', function () {
+  function bindFilter(input, filter, opts) {
+    opts = opts || {};
+    var prevLen = input.value.length;
+    input.addEventListener('focus', function () { prevLen = input.value.length; });
+    input.addEventListener('input', function (e) {
       var raw = input.value;
       var pos = input.selectionStart;
-      var clean = filter(raw);
+      var inputType = e && e.inputType ? e.inputType : '';
+      var isBulk = inputType === 'insertFromPaste' ||
+                   inputType === 'insertFromDrop' ||
+                   inputType === 'insertReplacementText' ||
+                   (!inputType && raw.length - prevLen >= 2);
+      var clean = (isBulk && opts.onBulk) ? opts.onBulk(raw) : filter(raw);
       if (clean !== raw) {
         var caret = filter(raw.slice(0, pos == null ? raw.length : pos)).length;
         input.value = clean;
-        try { input.setSelectionRange(Math.min(caret, clean.length), Math.min(caret, clean.length)); } catch (e) { /* not supported */ }
+        try { input.setSelectionRange(Math.min(caret, clean.length), Math.min(caret, clean.length)); } catch (err) { /* not supported */ }
       }
+      prevLen = input.value.length;
       if (errorState) hideError();
-      after();
+      if (opts.after) opts.after();
     });
   }
 
@@ -508,13 +525,41 @@
 
   /* "" / "0" / "0.00" → { ok, value: null } (static QR); otherwise value is "250.00" */
   function parseAmount(raw) {
-    var s = String(raw).trim();
+    var s = String(raw)
+      .replace(/[๐-๙]/g, function (ch) { return String(ch.charCodeAt(0) - 0x0E50); })
+      .replace(/\s+/g, '');
     if (s === '') return { ok: true, value: null };
-    // Disallow more than 2 decimals and disallow sub-satang values
-    if (!/^\d+(\.\d{1,2})?$/.test(s) && !/^\.\d{1,2}$/.test(s)) return { ok: false };
-    var parts = s.split('.');
+    if (!/^[0-9.,]+$/.test(s)) return { ok: false };
+
+    var hasComma = s.indexOf(',') !== -1;
+    var hasDot = s.indexOf('.') !== -1;
+    var norm = s;
+
+    if (hasComma && hasDot) {
+      if (s.lastIndexOf(',') < s.lastIndexOf('.')) {
+        if (!/^\d{1,3}(,\d{3})+(\.\d{0,2})?$/.test(s)) return { ok: false };
+        norm = s.replace(/,/g, '');
+      } else {
+        if (!/^\d{1,3}(\.\d{3})+,\d{1,2}$/.test(s)) return { ok: false };
+        norm = s.replace(/\./g, '').replace(',', '.');
+      }
+    } else if (hasComma) {
+      if (/^\d{1,3}(,\d{3})+$/.test(s)) {
+        norm = s.replace(/,/g, '');
+      } else if (/^\d+,\d{1,2}$/.test(s) || /^,\d{1,2}$/.test(s)) {
+        norm = s.replace(',', '.');
+      } else {
+        return { ok: false };
+      }
+    } else if (hasDot) {
+      if (!/^\d+\.\d{0,2}$/.test(s) && !/^\.\d{1,2}$/.test(s)) return { ok: false };
+      norm = s;
+    }
+
+    var parts = norm.split('.');
     var intPart = (parts[0] || '0').replace(/^0+(?=\d)/, '');
     var dec = parts[1] || '';
+    if (dec.length > 2) return { ok: false };
     while (dec.length < 2) dec += '0';
     if (intPart.length > MAX_AMOUNT_INT_DIGITS) return { ok: false };
     if (/^0+$/.test(intPart + dec)) return { ok: true, value: null };
@@ -545,9 +590,21 @@
     el.ppTargetWarn.hidden = !warn;
   }
 
-  bindFilter(el.ppTarget, filterDigits, function () { hideResult(); renderTargetInfo(); persistTarget(); });
-  bindFilter(el.ppAmount, filterAmount, function () { hideResult(); persistAmount(); });
-  el.input.addEventListener('input', function () { hideResult(); if (errorState) hideError(); persistText(); });
+  function wireInputListeners() {
+    bindFilter(el.ppTarget, function (raw) { return normaliseTarget(raw, false); }, {
+      onBulk: function (raw) { return normaliseTarget(raw, true); },
+      after: function () {
+        hideResult();
+        renderTargetInfo();
+        var d = el.ppTarget.value;
+        if (!d || (d.length >= 11 && d.length <= 14)) lsDel(KEY.ppTarget);
+      }
+    });
+    bindFilter(el.ppAmount, filterAmount, {
+      after: function () { hideResult(); persistAmount(); }
+    });
+    el.input.addEventListener('input', function () { hideResult(); if (errorState) hideError(); persistText(); });
+  }
 
   /* ======================================================================
      QR generation
@@ -692,7 +749,14 @@
   }
 
   function generatePromptPay() {
-    var target = el.ppTarget.value;
+    var target = normaliseTarget(el.ppTarget.value, true);
+    if (target !== el.ppTarget.value) {
+      el.ppTarget.value = target;
+      renderTargetInfo();
+    }
+    persistTarget();
+    persistAmount();
+
     var kind = targetKind(target);
 
     if (!kind) {
@@ -730,8 +794,12 @@
   }
 
   function generate() {
-    persistInputs();
-    if (mode === 'promptpay') generatePromptPay(); else generateText();
+    if (mode === 'promptpay') {
+      generatePromptPay();
+    } else {
+      persistText();
+      generateText();
+    }
   }
 
   /* Clear empties the boxes of the current mode AND forgets what was saved for them */
@@ -751,23 +819,25 @@
     (mode === 'promptpay' ? el.ppTarget : el.input).focus();
   }
 
-  el.generateBtn.addEventListener('click', generate);
-  el.clearBtn.addEventListener('click', clearAll);
+  function wireActionListeners() {
+    el.generateBtn.addEventListener('click', generate);
+    el.clearBtn.addEventListener('click', clearAll);
 
-  // Ctrl/Cmd + Enter generates in the text box, Enter alone still inserts a new line
-  el.input.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-      e.preventDefault();
-      generate();
-    }
-  });
-  // PromptPay boxes: Enter on the first goes to the amount, Enter on the amount generates
-  el.ppTarget.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter') { e.preventDefault(); el.ppAmount.focus(); }
-  });
-  el.ppAmount.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter') { e.preventDefault(); generate(); }
-  });
+    // Ctrl/Cmd + Enter generates in the text box, Enter alone still inserts a new line
+    el.input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        generate();
+      }
+    });
+    // PromptPay boxes: Enter on the first goes to the amount, Enter on the amount generates
+    el.ppTarget.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); el.ppAmount.focus(); }
+    });
+    el.ppAmount.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); generate(); }
+    });
+  }
 
   /* ======================================================================
      Download / share
@@ -853,32 +923,40 @@
     if (restoreFocus) el.qrBtn.focus();
   }
 
-  el.qrBtn.addEventListener('click', function () {
-    if (isTouchMode()) {
-      openLayer('sheet');
-    } else if (el.popover.hidden) {
-      openPopover();
-    } else {
+  function wirePopoverListeners() {
+    el.qrBtn.addEventListener('click', function () {
+      if (isTouchMode()) {
+        openLayer('sheet');
+      } else if (el.popover.hidden) {
+        openPopover();
+      } else {
+        closePopover(true);
+      }
+    });
+
+    // Long-press on touch devices fires "contextmenu": show our sheet instead of the browser's
+    el.qrBtn.addEventListener('contextmenu', function (e) {
+      if (isTouchMode()) {
+        e.preventDefault();
+        openLayer('sheet');
+      }
+    });
+
+    el.popDownload.addEventListener('click', function () {
       closePopover(true);
-    }
-  });
+      download();
+    });
 
-  // Long-press on touch devices fires "contextmenu": show our sheet instead of the browser's
-  el.qrBtn.addEventListener('contextmenu', function (e) {
-    if (isTouchMode()) {
-      e.preventDefault();
-      openLayer('sheet');
-    }
-  });
+    el.popover.addEventListener('focusout', function (e) {
+      if (el.popover.hidden) return;
+      var next = e.relatedTarget;
+      if (!next || !next.closest || !next.closest('.qr-wrap')) closePopover(false);
+    });
 
-  el.popDownload.addEventListener('click', function () {
-    closePopover(true);
-    download();
-  });
-
-  document.addEventListener('click', function (e) {
-    if (!el.popover.hidden && !e.target.closest('.qr-wrap')) closePopover();
-  });
+    document.addEventListener('click', function (e) {
+      if (!el.popover.hidden && !e.target.closest('.qr-wrap')) closePopover();
+    });
+  }
 
   /* ======================================================================
      Drawer (left) + action sheet (bottom) — modal layers
@@ -890,6 +968,7 @@
   function openLayer(name) {
     if (openLayerName) closeLayer(false);
     closePopover();
+    lastWidth = window.innerWidth;
 
     var node = name === 'drawer' ? el.drawer : el.sheet;
     openLayerName = name;
@@ -905,7 +984,21 @@
       var checked = langRadios.filter(function (r) { return r.checked; })[0];
       (checked || el.closeMenu).focus();
     } else {
-      el.sheetShare.hidden = !navigator.share;
+      var canShare = false;
+      if (navigator.share) {
+        if (result && result.mode === 'promptpay') {
+          try {
+            canShare = !!(navigator.canShare && navigator.canShare({
+              files: [new File([''], 'qr.png', { type: 'image/png' })]
+            }));
+          } catch (e) {
+            canShare = false;
+          }
+        } else {
+          canShare = true;
+        }
+      }
+      el.sheetShare.hidden = !canShare;
       el.sheetDownload.focus();
     }
   }
@@ -935,59 +1028,67 @@
     }
   }
 
-  el.menuBtn.addEventListener('click', function () { openLayer('drawer'); });
-  el.closeMenu.addEventListener('click', function () { closeLayer(); });
-  el.scrim.addEventListener('click', function () { closeLayer(); });
-  el.sheetCancel.addEventListener('click', function () { closeLayer(); });
+  function wireLayerListeners() {
+    el.menuBtn.addEventListener('click', function () { openLayer('drawer'); });
+    el.closeMenu.addEventListener('click', function () { closeLayer(); });
+    el.scrim.addEventListener('click', function () { closeLayer(); });
+    el.sheetCancel.addEventListener('click', function () { closeLayer(); });
 
-  el.sheetDownload.addEventListener('click', function () {
-    closeLayer();
-    download();
-  });
-  el.sheetShare.addEventListener('click', function () {
-    closeLayer();
-    share();
-  });
+    el.sheetDownload.addEventListener('click', function () {
+      closeLayer();
+      download();
+    });
+    el.sheetShare.addEventListener('click', function () {
+      closeLayer();
+      share();
+    });
 
-  /* Menu choices. "click" (not "change") so that tapping the option that is already
-     selected still behaves the same way.
-       Language → menu stays open (the change is visible right away)
-       Mode, Theme → menu closes */
-  langRadios.forEach(function (r) {
-    r.addEventListener('click', function () { setLang(r.value, true); });
-  });
-  modeRadios.forEach(function (r) {
-    r.addEventListener('click', function () { setMode(r.value, true); closeLayer(); });
-  });
-  themeRadios.forEach(function (r) {
-    r.addEventListener('click', function () { applyTheme(r.value, true); closeLayer(); });
-  });
+    /* Menu choices. "click" (not "change") so that tapping the option that is already
+       selected still behaves the same way.
+         Language → menu stays open (the change is visible right away)
+         Mode, Theme → menu closes */
+    langRadios.forEach(function (r) {
+      r.addEventListener('click', function () { setLang(r.value, true); });
+    });
+    modeRadios.forEach(function (r) {
+      r.addEventListener('click', function () { setMode(r.value, true); closeLayer(); });
+    });
+    themeRadios.forEach(function (r) {
+      r.addEventListener('click', function () { applyTheme(r.value, true); closeLayer(); });
+    });
 
-  document.addEventListener('keydown', function (e) {
-    if (e.key !== 'Escape') return;
-    if (openLayerName) closeLayer();
-    else closePopover(true);
-  });
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      if (openLayerName) closeLayer();
+      else closePopover(true);
+    });
+
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('orientationchange', function () {
+      lastWidth = window.innerWidth;
+      closeLayer(true);
+      closePopover(true);
+    });
+
+    if (window.matchMedia) {
+      var coarseMq = window.matchMedia('(pointer: coarse)');
+      if (coarseMq && coarseMq.addEventListener) {
+        coarseMq.addEventListener('change', function () { renderResult(); });
+      }
+    }
+  }
 
   // Rotating the device closes open layers, but a small viewport change (the mobile
-  // URL bar hiding while scrolling) must not. Only a width jump of more than 80 px
-  // counts as a rotation / split-view change.
+  // URL bar hiding while scrolling) must not. Only a cumulative width jump of more
+  // than 80 px counts as a rotation / split-view change.
   function onViewportChange() {
     var w = window.innerWidth;
     if (Math.abs(w - lastWidth) > 80) {
       lastWidth = w;
       closeLayer(true);        // restore focus to the button that opened the layer
       closePopover(true);
-    } else {
-      lastWidth = w;
     }
   }
-  window.addEventListener('resize', onViewportChange);
-  window.addEventListener('orientationchange', function () {
-    lastWidth = window.innerWidth;
-    closeLayer(true);
-    closePopover(true);
-  });
 
   /* ======================================================================
      Toast + version check (top-right "vX.Y" button)
@@ -1010,7 +1111,7 @@
         return res.text();
       })
       .then(function (text) {
-        var m = /APP_VERSION\s*=\s*['"]([^'"]+)['"]/.exec(text);
+        var m = /^\s*self\.APP_VERSION\s*=\s*['"]([^'"]+)['"]/m.exec(text);
         if (!m) { var e = new Error('version not found'); e.kind = 'parse'; throw e; }
         return m[1];
       })
@@ -1020,54 +1121,85 @@
       );
   }
 
+  /* Ask the active Service Worker controller which APP_VERSION it is running.
+     Resolves null if unsupported, no controller, or pre-v2.3 worker times out. */
+  function queryControllerVersion(timeoutMs) {
+    var ctrl = navigator.serviceWorker && navigator.serviceWorker.controller;
+    if (!ctrl || !window.MessageChannel) return Promise.resolve(null);
+    return new Promise(function (resolve) {
+      var done = false;
+      var ch = new MessageChannel();
+      var timer = setTimeout(function () { finish(null); }, timeoutMs || 500);
+      function finish(v) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try { ch.port1.close(); } catch (e) { /* ignore */ }
+        resolve(v);
+      }
+      ch.port1.onmessage = function (ev) {
+        var v = ev && ev.data && ev.data.type === 'VERSION' ? String(ev.data.version) : null;
+        finish(v);
+      };
+      try {
+        ctrl.postMessage({ type: 'GET_VERSION' }, [ch.port2]);
+      } catch (e) {
+        finish(null);
+      }
+    });
+  }
+
   /* Make the new files active. Resolves true when it is safe to reload, false if it did not finish.
-     The update algorithm runs asynchronously, so a worker can finish installing between any
-     two checks. Poll while waiting, and send SKIP_WAITING to whichever worker is installed. */
-  function activateNewVersion() {
+     If another tab already activated the target version, reload right away instead of hanging.
+     Otherwise poll while waiting, and send SKIP_WAITING once to each installed/waiting worker. */
+  function activateNewVersion(remote) {
     if (!('serviceWorker' in navigator) || location.protocol === 'file:') return Promise.resolve(true);
-    return navigator.serviceWorker.getRegistration().then(function (reg) {
-      if (!reg) return true;                    // no Service Worker: a plain reload is all there is
-      return new Promise(function (resolve) {
-        var settled = false;
-        var armed = null;
-        var timer = setTimeout(function () { done(false); }, UPDATE_TIMEOUT_MS);
-        var poll = setInterval(tick, 250);
+    return queryControllerVersion(500).then(function (activeVer) {
+      if (activeVer && remote && activeVer === remote) return true;
+      return navigator.serviceWorker.getRegistration().then(function (reg) {
+        if (!reg) return true;                    // no Service Worker: a plain reload is all there is
+        return new Promise(function (resolve) {
+          var settled = false;
+          var armed = [];
+          var timer = setTimeout(function () { done(false); }, UPDATE_TIMEOUT_MS);
+          var poll = setInterval(tick, 250);
 
-        function done(ok) {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          clearInterval(poll);
-          installFailureHandler = null;
-          navigator.serviceWorker.removeEventListener('controllerchange', onChange);
-          resolve(ok);
-        }
-        function onChange() { done(true); }
-
-        function arm(worker) {
-          if (!worker || worker === armed) return;
-          armed = worker;
-          if (worker.state === 'installed') {
-            worker.postMessage({ type: 'SKIP_WAITING' });
-            return;
+          function done(ok) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            clearInterval(poll);
+            installFailureHandler = null;
+            navigator.serviceWorker.removeEventListener('controllerchange', onChange);
+            resolve(ok);
           }
-          worker.addEventListener('statechange', function () {
-            if (this.state === 'installed') this.postMessage({ type: 'SKIP_WAITING' });
-            else if (this.state === 'redundant') done(false);
-          });
-        }
+          function onChange() { done(true); }
 
-        function tick() {
-          if (settled) return;
-          if (reg.waiting) arm(reg.waiting);
-          if (reg.installing) arm(reg.installing);
-          if (!reg.active && !reg.waiting && !reg.installing) done(true);   // nothing to activate
-        }
+          function arm(worker) {
+            if (!worker || armed.indexOf(worker) !== -1) return;
+            armed.push(worker);
+            if (worker.state === 'installed') {
+              worker.postMessage({ type: 'SKIP_WAITING' });
+              return;
+            }
+            worker.addEventListener('statechange', function () {
+              if (this.state === 'installed') this.postMessage({ type: 'SKIP_WAITING' });
+              else if (this.state === 'redundant') done(false);
+            });
+          }
 
-        navigator.serviceWorker.addEventListener('controllerchange', onChange);
-        installFailureHandler = function () { done(false); };   // the worker says install failed
-        tick();
-        reg.update().then(tick).catch(function () { done(false); });
+          function tick() {
+            if (settled) return;
+            if (reg.waiting) arm(reg.waiting);
+            if (reg.installing) arm(reg.installing);
+            if (!reg.active && !reg.waiting && !reg.installing) done(true);   // nothing to activate
+          }
+
+          navigator.serviceWorker.addEventListener('controllerchange', onChange);
+          installFailureHandler = function () { done(false); };   // the worker says install failed
+          tick();
+          reg.update().then(tick).catch(function () { done(false); });
+        });
       });
     });
   }
@@ -1075,12 +1207,16 @@
   function checkForUpdate() {
     if (checkingUpdate) return;
     checkingUpdate = true;
-    el.versionBtn.classList.add('checking');
-    el.versionBtn.setAttribute('aria-busy', 'true');
+    if (el.versionBtn) {
+      el.versionBtn.classList.add('checking');
+      el.versionBtn.setAttribute('aria-busy', 'true');
+    }
     var finish = function () {
       checkingUpdate = false;
-      el.versionBtn.classList.remove('checking');
-      el.versionBtn.removeAttribute('aria-busy');
+      if (el.versionBtn) {
+        el.versionBtn.classList.remove('checking');
+        el.versionBtn.removeAttribute('aria-busy');
+      }
     };
 
     if (navigator.onLine === false) {
@@ -1097,7 +1233,7 @@
         return;
       }
       toast(t('ver.updating', { v: 'v' + remote }), true);
-      return activateNewVersion().then(function (ok) {
+      return activateNewVersion(remote).then(function (ok) {
         if (!ok) {
           toast(t('ver.updateFailed'));
           finish();
@@ -1114,8 +1250,6 @@
     });
   }
 
-  el.versionBtn.addEventListener('click', checkForUpdate);
-
   /* After an update reload: confirm which version is now running */
   function announceUpdate() {
     var from;
@@ -1128,27 +1262,41 @@
   }
 
   /* ======================================================================
-     Init
+     Init (guarded so a DOM mismatch never blocks Service Worker registration)
      ====================================================================== */
-  var savedLang = lsGet(KEY.lang);
-  if (savedLang !== 'en' && savedLang !== 'th') {      // first run: follow the browser, then remember it
-    savedLang = detectLang();
-    lsSet(KEY.lang, savedLang);
-  }
-  var savedMode = lsGet(KEY.mode);
-  var savedTheme = lsGet(KEY.theme);
-  if (savedTheme && THEMES.indexOf(savedTheme) === -1) lsDel(KEY.theme);   // drop a retired/hostile value
+  function initDom() {
+    wireInputListeners();
+    wireActionListeners();
+    wirePopoverListeners();
+    wireLayerListeners();
+    if (el.versionBtn) el.versionBtn.addEventListener('click', checkForUpdate);
 
-  restoreInputs();
-  if (el.textRemember) el.textRemember.addEventListener('change', persistText);
-  applyTheme(root.getAttribute('data-theme') || DEFAULT_THEME, false);
-  setMode(savedMode === 'promptpay' ? 'promptpay' : 'text', false);
-  setLang(savedLang, false);          // also draws every translated string
-  announceUpdate();
-  appReady = true;
-  if (storageFailed && !storageWarned) {
-    storageWarned = true;
-    toast(t('warn.storageFailed'));
+    var savedLang = lsGet(KEY.lang);
+    if (savedLang !== 'en' && savedLang !== 'th') {      // first run: follow the browser, then remember it
+      savedLang = detectLang();
+      lsSet(KEY.lang, savedLang);
+    }
+    var savedMode = lsGet(KEY.mode);
+    var savedTheme = lsGet(KEY.theme);
+    if (savedTheme && THEMES.indexOf(savedTheme) === -1) lsDel(KEY.theme);   // drop a retired/hostile value
+
+    restoreInputs();
+    if (el.textRemember) el.textRemember.addEventListener('change', persistText);
+    applyTheme(root.getAttribute('data-theme') || DEFAULT_THEME, false);
+    setMode(savedMode === 'promptpay' ? 'promptpay' : 'text', false);
+    setLang(savedLang, false);          // also draws every translated string
+    announceUpdate();
+    appReady = true;
+    if (storageFailed && !storageWarned) {
+      storageWarned = true;
+      toast(t('warn.storageFailed'));
+    }
+  }
+
+  try {
+    initDom();
+  } catch (e) {
+    if (window.console && console.error) console.error('[Init]', e);
   }
 
   /* ---------- Service worker (offline + installable) ---------- */

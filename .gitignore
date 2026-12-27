@@ -1,3 +1,5 @@
+_NoGit/
+
 .DS_Store
 node_modules/
 dist/
@@ -23,6 +25,3 @@ __pycache__/
 .serena/
 
 AGENTS.md
-
-_NoGit/
-reports/

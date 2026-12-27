@@ -1,4 +1,4 @@
-# QR & PromptPay (PWA) — v2.2
+# QR & PromptPay (PWA) — v2.3
 
 A single-page app that turns text or links into a QR code and creates **PromptPay** QR codes for receiving money in Thailand. It is responsive on desktop and mobile, installable to the home screen (PWA), and works offline.
 There is no build step and no Node installation needed: it is plain HTML / CSS / JS, ready to deploy on GitHub Pages.
@@ -32,7 +32,7 @@ qr-generator-pwa/
 
 ## Features
 
-- **Top bar:** hamburger menu at the top **left** (the menu slides in from the left), version button (for example `v2.2`) at the top **right**
+- **Top bar:** hamburger menu at the top **left** (the menu slides in from the left), version button (for example `v2.3`) at the top **right**
 - **Two modes** (switch in the menu): **Text** and **PromptPay**
 - **Generate** button (themed colour) and **Clear** button (always red). The QR code appears below only after pressing Generate
 - **Desktop:** click the QR code to open a small menu with "Download QR Code" (saved as a `.png`)
@@ -51,14 +51,14 @@ A large text box that accepts text or a URL (Thai and emoji supported; encoded a
 
 ### PromptPay mode
 
-**Output:** a QR code built the same way as the PHP library [kittinan/php-promptpay-qr](https://github.com/kittinan/php-promptpay-qr) (`src/PromptPay.php`): Thai QR Payment (EMV) payload, PromptPay ID `A000000677010111`, THB (`764`), country `TH`, CRC-16/CCITT. The output was checked against that library's own test values.
+**Output:** a QR code built the same way as the PHP library [kittinan/php-promptpay-qr](https://github.com/kittinan/php-promptpay-qr) (`src/PromptPay.php`): Thai QR Payment (EMV) payload, PromptPay ID `A000000677010111`, THB (`764`), country `TH`, CRC-16/CCITT. The output was checked against that library's own test values. (Two upstream static e-Wallet test vectors carry a length typo, `2937`; the app's EMV-correct `2939` matches the 39-byte Tag 29 payload.)
 
 **Inputs:**
 
 | Box | What to enter | Rules |
 |---|---|---|
-| 1. Destination | Phone number (**10** digits), national ID (**13** digits) or e-Wallet ID (**15** digits) | Digits only: anything else is removed while you type or paste (Thai digits are converted). Pasted international `+66` / `66` 11-digit mobile numbers are automatically normalised to standard domestic `0` format. Exactly 10, 13 or 15 digits are accepted. The detected type is shown under the box. A 10-digit phone number must start with `0`, because the library replaces only a leading `0` with `66` (`0891234567` → `66891234567`); other numbers would produce a wrong target. For 13 digits the app checks the national-ID check digit and shows a **warning only** (it does not block) |
-| 2. Amount (THB) | Optional | Empty or `0` = no amount (static QR, the payer types the amount). Up to 2 decimals, maximum `9,999,999.99`. Sub-satang values and invalid numbers are rejected. Smart decimal comma disambiguation allows typing either standard commas or European decimals. Numeric keyboard with decimals on phones |
+| 1. Destination | Phone number (**10** digits), national ID (**13** digits) or e-Wallet ID (**15** digits) | Digits only: anything else is removed while you type or paste (Thai digits are converted). International `+66` (explicit `+`), pasted/dropped `66` (11 digits) and `0066` (13 digits, matching `[2-9]\d{8}`) mobile/landline numbers are normalised to domestic `0` format on paste/drop or when you press Generate — never mid-typing bare digits, so a `66…` national ID or e-Wallet ID is not mutated while typing. Exactly 10, 13 or 15 digits are accepted. The detected type is shown under the box (announced to screen readers). A 10-digit phone number must start with `0`, because the library replaces only a leading `0` with `66` (`0891234567` → `66891234567`); other numbers would produce a wrong target. For 13 digits the app checks the national-ID check digit and shows a **warning only** (it does not block) |
+| 2. Amount (THB) | Optional | Empty or `0` = no amount (static QR, the payer types the amount). Up to 2 decimals, maximum `9,999,999.99`. Input is non-destructive while typing; strict validation runs on Generate so out-of-range values, sub-satang entries, negative numbers and malformed dots/commas are rejected instead of silently truncated. Thousands separators (`1,000`, `12,500`), trailing decimal dots (`5.`), leading zeros (`00000005` → `5.00`) and European decimal commas (`12,50`, `1.234,50`) are accepted. Numeric keyboard with decimals on phones |
 
 **After Generate:** the QR code is shown with the account type and the amount below it. The destination is partly hidden (for example `089-xxx-9999`). The same download / share sheet is used. No PromptPay logo is added. Modifying any input field immediately clears the generated QR to avoid stale scans.
 
@@ -71,21 +71,21 @@ Saved automatically, restored when you open the app again (only the input boxes 
 - PromptPay mode: destination and amount (stored separately from Text mode)
 - **Clear** empties the boxes of the current mode **and** the saved values for them
 
-> **Privacy note:** `localStorage` is plain text on the device. A national ID is therefore **never stored**. Text input is saved only when explicitly opted in via "Remember this text" (default is off for shared device privacy). The destination is saved only when it is a complete 10-digit phone number starting with `0` or a 15-digit e-Wallet ID. Everything else, including the 11–12 digits typed on the way to a 13-digit ID, is not saved. (A phone number that is still half typed is therefore not restored.)
+> **Privacy note:** `localStorage` is plain text on the device. A national ID is therefore **never stored**. Text input is saved only when explicitly opted in via "Remember this text" (default is off for shared device privacy). The destination is saved **only when you press Generate** (or during an update reload) and only when it is a complete 10-digit phone number starting with `0` or a 15-digit e-Wallet ID — never on keystrokes, so special-category `0`-prefixed or `66`-prefixed 13-digit national IDs cannot leak mid-typing. Everything else (including 11–14 digits) is deleted from storage.
 >
-> Storage belongs to the whole site, not to this page: other projects you publish under the same `github.io` account (or the same domain) can read these keys. If the browser refuses storage (private browsing, full quota), the app still works, but nothing is remembered and a short warning is shown once per session.
+> `localStorage` belongs to the whole origin, not to this page: other projects you publish under the same `github.io` account (or the same domain) can read these keys. (The Service Worker's `CacheStorage` is scope-namespaced by deployment path, so sibling apps do not delete each other's caches.) If the browser refuses storage (private browsing, full quota), the app still works, but nothing is remembered and a short warning is shown once per session.
 
 ### Version button and updates
 
-The button at the top right shows the app version, for example `v2.2`. Tap it to check for a new version:
+The button at the top right shows the app version, for example `v2.3`. Tap it to check for a new version:
 
 | Situation | What happens |
 |---|---|
-| A new version exists | It is activated and the page reloads. Saved data is kept |
+| A new version exists | It is activated and the page reloads. Opted-in text, saved non-ID destinations and valid amounts are kept (un-opted-in text and national IDs are intentionally dropped) |
 | Already the newest | A short message: "You are on the latest version." |
 | Offline / server not reachable | A message that the check is not possible |
 
-How it works: the button reads `js/version.js` from the server (never from a cache). If the number differs, it asks the Service Worker to update, waits until the new files are cached and active, then reloads. Boxes are saved in `localStorage` before reloading.
+How it works: the button reads `js/version.js` from the server (never from a cache). If the number differs, it first checks whether the active Service Worker already serves that version (for example when another tab updated first), otherwise asks the Service Worker to update, waits until the new files are cached and active, then reloads. Eligible boxes are saved in `localStorage` before reloading.
 
 ## Run locally
 
@@ -112,7 +112,7 @@ python3 -m http.server 8080
 cd qr-generator-pwa
 git init
 git add .
-git commit -m "feat: QR & PromptPay v2.2"
+git commit -m "feat: QR & PromptPay v2.3"
 git branch -M main
 git remote add origin https://github.com/<USERNAME>/qr-generator-pwa.git
 git push -u origin main
@@ -142,7 +142,7 @@ This works because the app is fully static (no server code), every path is relat
 | Menu | Hamburger at the top left opens a drawer from the left: Language, Mode, Themes |
 | Language | Switch EN / TH: all text changes and the menu stays open |
 | Memory | Type something, close the tab, open the app again: the boxes are filled again (a 13-digit ID is not) |
-| Version button | Tap `v2.2` at the top right: "You are on the latest version." Turn off the network and tap again: the check is reported as not possible |
+| Version button | Tap `v2.3` at the top right: "You are on the latest version." Turn off the network and tap again: the check is reported as not possible |
 | Manifest / Service Worker | Chrome DevTools (F12) → **Application** tab → **Manifest** shows no errors, and **Service Workers** shows *activated and running* |
 | Offline | Application → Service Workers → tick **Offline**, then refresh. The app should still open and generate QR codes |
 | Install the app | Desktop Chrome: install icon in the address bar / Android Chrome: ⋮ menu → **Install app** or **Add to Home screen** / iOS Safari: Share button → **Add to Home Screen**. The name is **QR & PromptPay** |
@@ -151,13 +151,19 @@ This works because the app is fully static (no server code), every path is relat
 ## Releasing a new version (bumping the version)
 
 1. Make your changes.
-2. Edit **one line** in `js/version.js`: `self.APP_VERSION = '2.2';` → for example `'2.3'`. This single number is shown on the version button **and** names the offline cache (`qr-generator-v2.3`). Browsers notice that `sw.js` imports a changed file and download the new version.
-3. If you add a new file to the project, also add it to the `APP_SHELL` list in `sw.js`.
-4. Commit and push. After GitHub Pages finishes publishing (1–2 minutes), users can tap the version button to get the new version at once; others get it the next time they open the app.
+2. Update the version synchronously in all four places (matching `AGENTS.md` §8):
+   - `self.APP_VERSION` in `js/version.js` (`'2.3'` → e.g. `'2.4'`). This single number drives the version button **and** the scope-namespaced offline cache (`qr-generator:<scope-path>:v2.4`), so browsers detect the updated Service Worker automatically.
+   - Static button label in `index.html` (`#versionBtn`).
+   - Heading, version examples and changelog in `README.md`.
+   - `Current Release Version` in `AGENTS.md`.
+3. If you add, remove or rename any static asset, update the `APP_SHELL` list in `sw.js`.
+4. If you edit the inline pre-paint `<script>` in `index.html`, recompute its SHA-256 hash and update the CSP `script-src` directive (see `AGENTS.md` §4). (Optional local check script: `./_NoGit/check-release.sh`.)
+5. Commit and push. After GitHub Pages finishes publishing (1–2 minutes), spot-check that live shell URLs with `?v=<version>` return HTTP 200 and updated content (e.g. `curl -sI "https://<USER>.github.io/<REPO>/js/version.js?v=2.4"`).
+6. Because navigation is **cache-first**, existing users always receive a consistent HTML/CSS/JS set from one cache generation. They receive the new version when they tap the version button or on a cold start after the waiting Service Worker activates.
 
-> If you change files but **forget to bump `APP_VERSION`**, existing users will not receive the change, because the offline cache keeps serving the old files.
+> Never change `index.html`, CSS or JS without bumping `APP_VERSION` — cached users will stay on the old shell until a bump occurs.
 
-To add or change theme colours: edit the `[data-theme="..."]` / `[data-sw="..."]` blocks at the top of `css/style.css`, add a `<label class="theme-option">` entry in `index.html`, add the theme name to `THEMES` in `js/app.js` and its name to both languages in the `I18N` table.
+To add or change theme colours: edit the `[data-theme="..."]` / `[data-sw="..."]` blocks at the top of `css/style.css`, add a `<label class="theme-option">` entry in `index.html`, add the theme's `--bg` hex to the pre-paint `bg` map in `index.html` (and recompute the CSP SHA-256 hash!), add the theme name to `THEMES` (and `isDark` if dark) in `js/app.js`, and add its name to both languages in the `I18N` table.
 
 ## Good to know
 
@@ -167,10 +173,36 @@ To add or change theme colours: edit the `[data-theme="..."]` / `[data-sw="..."]
 - **Browser support:** modern mid-2022+ baseline (Chrome 105+, Safari 16+, Firefox 121+). Uses native modern Web APIs (`Element.prototype.closest`, CSS custom properties, Service Worker API, safe-area insets). No legacy polyfills or build steps required. Focus rings use `color-mix()` where available and fall back to a solid tint elsewhere; `dvh` has a `vh` fallback.
 - The generated QR code is always black on white with a white border (quiet zone) so it scans as reliably as possible. It does not change with the theme.
 - Everything is processed in the browser. What you type is never sent to any server. Every network request the app makes goes to its own site: the Service Worker downloads the app shell when it installs or updates, and tapping the version button reads `js/version.js`. Nothing is sent anywhere else.
-- **Install splash and system title bar (Android):** the colours in `manifest.json` are fixed (the default light background and the blue accent), so the install splash and the system title bar do not follow a dark theme. The page's own status-bar colour does follow the selected theme.
+- **Brand title & static labels:** `QR & PromptPay` stays in English for both `<h1>` and `<title>` in EN and TH. `manifest.json` (`name`, `short_name`, `lang`) and `apple-mobile-web-app-title` are static English. On very slow connections, visible HTML strings may briefly appear in English until `app.js` runs and applies Thai translations.
+- **iOS status bar style:** iOS standalone PWAs read `apple-mobile-web-app-status-bar-style` only at app launch, so switching between light and dark themes updates it for the browser metadata but cannot restyle an already-open standalone status bar.
+- **Install splash and system title bar (Android):** the colours in `manifest.json` are fixed (the default light background and the blue accent), so the install splash and the system title bar do not follow a dark theme. The page's own `theme-color` meta tag is updated before first paint to follow the selected theme.
 - On Android the home-screen label may be shortened if the launcher limits the length of `QR & PromptPay`.
 
 ## Updates
+
+### v2.3 (2026-12-27)
+
+- **PromptPay safety & correctness:**
+  - Removed the keystroke `+66 → 0` rewrite that could mutate an in-progress 13-digit `66…` national ID or 15-digit e-Wallet ID at key 11. International `+66` (explicit `+`), bare `66` (11 digits) and `0066` (13 digits matching `[2-9]\d{8}`) now normalise only on paste/drop, explicit `+`, or Generate time (no blur rewrite; no mod-11 collision guard).
+  - Replaced eager keystroke amount filtering/truncation with a non-destructive filter and strict `parseAmount()` on Generate. Fixes typed `1,000` turning into `1.00`, `00000005` becoming a static QR, and silent truncation of `12345678`, `1.999`, `1.2.3`, `1..2`, `-5`, `1,000,50` and `1,2345`; accepts `5.` → `5.00`.
+- **Privacy:**
+  - `qr-generator-pp-target` is now persisted **only on Generate** (and update reload), never on keystrokes — preventing partial `0`-prefixed or `66`-prefixed national IDs from leaking into `localStorage`. Stored target is cleared when the input is empty or 11–14 digits. Invalid amounts are not persisted or restored.
+- **Service Worker & update flow:**
+  - Switched navigations to **cache-first** from precached `./index.html` and removed the unused write-only bare navigation cache entry, preventing mixed HTML/JS/CSS versions on releases.
+  - Guarded `#versionBtn` and wrapped `initDom()` in `try/catch` so a DOM mismatch never blocks Service Worker registration.
+  - Added `GET_VERSION` message query so a second tab whose controller was already updated reloads immediately instead of timing out after 12 seconds; tracked armed workers in an array to eliminate duplicate `SKIP_WAITING` posts/listeners.
+  - Scope-namespaced `CACHE_NAME` and purge filter via `self.registration.scope` so sibling deployments on a shared `github.io` origin never delete each other's caches.
+  - Anchored the version-probe regex to `^\s*self\.APP_VERSION\s*=`.
+- **Accessibility, UI & i18n:**
+  - Darkened light-theme `--border` from `#94a3b8` to `#64748b` (4.76:1 against `#ffffff`, passing WCAG 1.4.11).
+  - Used `outline: 2px solid transparent` on focused inputs so Windows High Contrast / `forced-colors` shows a focus ring.
+  - Simplified `#popover` ARIA (removed 1-item `role="menu"`/`menuitem`), closed it when focus tabs out, and added `role="status" aria-live="polite"` to `#ppTargetInfo`.
+  - Gated the mobile `#sheetShare` button in PromptPay mode on `navigator.canShare({ files })`.
+  - Fixed `onViewportChange()` baseline width tracking so gradual resizes over 80 px close open layers; refreshed `#qrHint` on `(pointer: coarse)` changes.
+  - Kept brand English `QR & PromptPay` for both `<h1>` and `<title>` in Thai mode.
+  - Added pre-paint `meta[name="theme-color"]` update (with updated CSP SHA-256 hash) to avoid dark-theme chrome flash.
+  - Guarded `data-i18n-attr` parsing against malformed entries without `:`.
+- **Documentation:** aligned `README.md` release checklist, theme how-to, saved-data wording, amount rules, `2937`/`2939` upstream e-Wallet vector note, `dist/qrcode.js` provenance, and iOS status-bar limitation.
 
 ### v2.2 (2026-11-12)
 
@@ -217,4 +249,4 @@ To add or change theme colours: edit the `[data-theme="..."]` / `[data-sw="..."]
 
 The app code is free to use. The `js/vendor/qrcode.js` library is [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator), Copyright © Kazuhiko Arase, under the MIT License. The PromptPay payload follows [kittinan/php-promptpay-qr](https://github.com/kittinan/php-promptpay-qr), itself inspired by [dtinth/promptpay-qr](https://github.com/dtinth/promptpay-qr).
 
-Vendored copy: npm package [`qrcode-generator`](https://www.npmjs.com/package/qrcode-generator) **2.0.4**, file `qrcode.js` (MIT). SHA-256 of the vendored file: `79ec86f82856005b1c887905cfccfcfbec3821ca61c7fd5a952faa5f778f791c`. Treat it as read-only: to upgrade, diff the new npm tarball's `qrcode.js` against this file and replace it wholesale — never hand-edit it.
+Vendored copy: npm package [`qrcode-generator`](https://www.npmjs.com/package/qrcode-generator) **2.0.4**, file `dist/qrcode.js` (MIT; license text copied from the upstream GitHub repo, as the npm tarball ships no LICENSE file). SHA-256 of the vendored file: `79ec86f82856005b1c887905cfccfcfbec3821ca61c7fd5a952faa5f778f791c`. Treat it as read-only: to upgrade, diff the new npm tarball's `dist/qrcode.js` against this file and replace it wholesale — never hand-edit it.

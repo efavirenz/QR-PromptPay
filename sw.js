@@ -9,7 +9,8 @@
    ========================================================================== */
 importScripts('./js/version.js');
 
-const CACHE_NAME = 'qr-generator-v' + self.APP_VERSION;
+const SCOPE_KEY = 'qr-generator:' + new URL(self.registration.scope).pathname + ':';
+const CACHE_NAME = SCOPE_KEY + 'v' + self.APP_VERSION;
 
 const APP_SHELL = [
   './',
@@ -47,16 +48,27 @@ self.addEventListener('activate', (event) => {
     caches.keys()
       .then((keys) => Promise.all(
         keys
-          .filter((key) => key.startsWith('qr-generator-') && key !== CACHE_NAME)
+          .filter((key) => key.startsWith(SCOPE_KEY) && key !== CACHE_NAME)
           .map((key) => caches.delete(key))
       ))
       .then(() => self.clients.claim())
   );
 });
 
-// The page can ask a waiting worker to take over right away.
+// The page can ask a waiting worker to take over right away, or ask the active
+// worker which version it is running (prevents multi-tab update hangs).
 self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
+  if (!event.data) return;
+  if (event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  } else if (event.data.type === 'GET_VERSION') {
+    const reply = { type: 'VERSION', version: self.APP_VERSION };
+    if (event.ports && event.ports[0]) {
+      event.ports[0].postMessage(reply);
+    } else if (event.source && event.source.postMessage) {
+      event.source.postMessage(reply);
+    }
+  }
 });
 
 self.addEventListener('fetch', (event) => {
@@ -67,19 +79,15 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;   // never touch third-party requests
   if (url.searchParams.has('_vc')) return;           // the app's "check for updates" probe must hit the network
 
-  // Navigations use Network-First to guarantee latest HTML when online, with offline fallback.
-  // Shell assets use Cache-First with ignoreSearch so ?v= query params match.
+  // Navigations use Cache-First from precached ./index.html so HTML, CSS and JS always
+  // come from the same cache generation; updates arrive cleanly via the version button
+  // or next cold start. Shell assets use Cache-First with ignoreSearch for ?v= params.
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
-        .then((res) => {
-          if (res.ok) {
-            const clone = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-          }
-          return res;
-        })
-        .catch(() => caches.open(CACHE_NAME).then((cache) => cache.match('./index.html', { ignoreSearch: true })))
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match('./index.html', { ignoreSearch: true })
+          .then((cached) => cached || fetch(request))
+      )
     );
     return;
   }
