@@ -9,11 +9,11 @@
    ========================================================================== */
 importScripts('./js/version.js');
 
-const SCOPE_KEY = 'qr-generator:' + new URL(self.registration.scope).pathname + ':';
+const SCOPE_PATH = new URL(self.registration.scope).pathname;
+const SCOPE_KEY = 'qr-generator:' + SCOPE_PATH + ':';
 const CACHE_NAME = SCOPE_KEY + 'v' + self.APP_VERSION;
 
 const APP_SHELL = [
-  './',
   './index.html',
   './css/style.css',
   './js/version.js',
@@ -83,6 +83,7 @@ self.addEventListener('fetch', (event) => {
   // come from the same cache generation; updates arrive cleanly via the version button
   // or next cold start. Shell assets use Cache-First with ignoreSearch for ?v= params.
   if (request.mode === 'navigate') {
+    if (url.pathname !== SCOPE_PATH && url.pathname !== SCOPE_PATH + 'index.html') return;
     event.respondWith(
       caches.open(CACHE_NAME).then((cache) =>
         cache.match('./index.html', { ignoreSearch: true })

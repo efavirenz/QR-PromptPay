@@ -1,4 +1,4 @@
-# QR & PromptPay (PWA) — v2.3
+# QR & PromptPay (PWA) — v2.4
 
 A single-page app that turns text or links into a QR code and creates **PromptPay** QR codes for receiving money in Thailand. It is responsive on desktop and mobile, installable to the home screen (PWA), and works offline.
 There is no build step and no Node installation needed: it is plain HTML / CSS / JS, ready to deploy on GitHub Pages.
@@ -26,13 +26,17 @@ qr-generator-pwa/
     ├── icon-512.png
     ├── icon-maskable-512.png   # For Android (adaptive icon)
     └── apple-touch-icon.png    # For iOS
+└── test/                       # Zero-dependency Node.js regression tests (never in sw.js APP_SHELL)
+    ├── test-promptpay.js       # PromptPay amounts, normalization, TLV/CRC-16, masking, NID privacy
+    ├── test-sw-update.js       # Service Worker routing, APP_SHELL hygiene, update races, timeout handling
+    └── test-ui-logic.js        # Drawer radio keyboard UX, popover focusout, toast A11y/i18n, scroll restore, canvas guards
 ```
 
 > Every path in the project is a **relative path**, so it works both at `https://<user>.github.io/<repo>/` and on a root domain.
 
 ## Features
 
-- **Top bar:** hamburger menu at the top **left** (the menu slides in from the left), version button (for example `v2.3`) at the top **right**
+- **Top bar:** hamburger menu at the top **left** (the menu slides in from the left), version button (for example `v2.4`) at the top **right**
 - **Two modes** (switch in the menu): **Text** and **PromptPay**
 - **Generate** button (themed colour) and **Clear** button (always red). The QR code appears below only after pressing Generate
 - **Desktop:** click the QR code to open a small menu with "Download QR Code" (saved as a `.png`)
@@ -57,7 +61,7 @@ A large text box that accepts text or a URL (Thai and emoji supported; encoded a
 
 | Box | What to enter | Rules |
 |---|---|---|
-| 1. Destination | Phone number (**10** digits), national ID (**13** digits) or e-Wallet ID (**15** digits) | Digits only: anything else is removed while you type or paste (Thai digits are converted). International `+66` (explicit `+`), pasted/dropped `66` (11 digits) and `0066` (13 digits, matching `[2-9]\d{8}`) mobile/landline numbers are normalised to domestic `0` format on paste/drop or when you press Generate — never mid-typing bare digits, so a `66…` national ID or e-Wallet ID is not mutated while typing. Exactly 10, 13 or 15 digits are accepted. The detected type is shown under the box (announced to screen readers). A 10-digit phone number must start with `0`, because the library replaces only a leading `0` with `66` (`0891234567` → `66891234567`); other numbers would produce a wrong target. For 13 digits the app checks the national-ID check digit and shows a **warning only** (it does not block) |
+| 1. Destination | Phone number (**10** digits), national ID (**13** digits) or e-Wallet ID (**15** digits) | Digits only: anything else is removed while you type or paste (Thai digits are converted). International `+66` (explicit `+` on paste/drop/autofill or Generate), pasted/dropped `66` (11 digits) and `0066` (13 digits, matching `[2-9]\d{8}`) 10-digit phone numbers are normalised to domestic `0` format on paste/drop or when you press Generate — never mid-typing bare digits, so a `66…` national ID or e-Wallet ID is not mutated while typing (typing `+` character-by-character is stripped by the digits-only filter, then normalised on Generate). 9-digit Thai landlines are not accepted. Exactly 10, 13 or 15 digits are accepted. The detected type is shown under the box (announced to screen readers). A 10-digit phone number must start with `0`, because the library replaces only a leading `0` with `66` (`0891234567` → `66891234567`); other numbers would produce a wrong target. For 13 digits the app checks the national-ID check digit and shows a **warning only** (it does not block) |
 | 2. Amount (THB) | Optional | Empty or `0` = no amount (static QR, the payer types the amount). Up to 2 decimals, maximum `9,999,999.99`. Input is non-destructive while typing; strict validation runs on Generate so out-of-range values, sub-satang entries, negative numbers and malformed dots/commas are rejected instead of silently truncated. Thousands separators (`1,000`, `12,500`), trailing decimal dots (`5.`), leading zeros (`00000005` → `5.00`) and European decimal commas (`12,50`, `1.234,50`) are accepted. Numeric keyboard with decimals on phones |
 
 **After Generate:** the QR code is shown with the account type and the amount below it. The destination is partly hidden (for example `089-xxx-9999`). The same download / share sheet is used. No PromptPay logo is added. Modifying any input field immediately clears the generated QR to avoid stale scans.
@@ -77,7 +81,7 @@ Saved automatically, restored when you open the app again (only the input boxes 
 
 ### Version button and updates
 
-The button at the top right shows the app version, for example `v2.3`. Tap it to check for a new version:
+The button at the top right shows the app version, for example `v2.4`. Tap it to check for a new version:
 
 | Situation | What happens |
 |---|---|
@@ -112,7 +116,7 @@ python3 -m http.server 8080
 cd qr-generator-pwa
 git init
 git add .
-git commit -m "feat: QR & PromptPay v2.3"
+git commit -m "feat: QR & PromptPay v2.4"
 git branch -M main
 git remote add origin https://github.com/<USERNAME>/qr-generator-pwa.git
 git push -u origin main
@@ -142,7 +146,7 @@ This works because the app is fully static (no server code), every path is relat
 | Menu | Hamburger at the top left opens a drawer from the left: Language, Mode, Themes |
 | Language | Switch EN / TH: all text changes and the menu stays open |
 | Memory | Type something, close the tab, open the app again: the boxes are filled again (a 13-digit ID is not) |
-| Version button | Tap `v2.3` at the top right: "You are on the latest version." Turn off the network and tap again: the check is reported as not possible |
+| Version button | Tap `v2.4` at the top right: "You are on the latest version." Turn off the network and tap again: the check is reported as not possible |
 | Manifest / Service Worker | Chrome DevTools (F12) → **Application** tab → **Manifest** shows no errors, and **Service Workers** shows *activated and running* |
 | Offline | Application → Service Workers → tick **Offline**, then refresh. The app should still open and generate QR codes |
 | Install the app | Desktop Chrome: install icon in the address bar / Android Chrome: ⋮ menu → **Install app** or **Add to Home screen** / iOS Safari: Share button → **Add to Home Screen**. The name is **QR & PromptPay** |
@@ -152,13 +156,13 @@ This works because the app is fully static (no server code), every path is relat
 
 1. Make your changes.
 2. Update the version synchronously in all four places (matching `AGENTS.md` §8):
-   - `self.APP_VERSION` in `js/version.js` (`'2.3'` → e.g. `'2.4'`). This single number drives the version button **and** the scope-namespaced offline cache (`qr-generator:<scope-path>:v2.4`), so browsers detect the updated Service Worker automatically.
+   - `self.APP_VERSION` in `js/version.js` (`'2.4'` → e.g. `'2.5'`). This single number drives the version button **and** the scope-namespaced offline cache (`qr-generator:<scope-path>:v2.5`), so browsers detect the updated Service Worker automatically.
    - Static button label in `index.html` (`#versionBtn`).
    - Heading, version examples and changelog in `README.md`.
    - `Current Release Version` in `AGENTS.md`.
 3. If you add, remove or rename any static asset, update the `APP_SHELL` list in `sw.js`.
 4. If you edit the inline pre-paint `<script>` in `index.html`, recompute its SHA-256 hash and update the CSP `script-src` directive (see `AGENTS.md` §4). (Optional local check script: `./_NoGit/check-release.sh`.)
-5. Commit and push. After GitHub Pages finishes publishing (1–2 minutes), spot-check that live shell URLs with `?v=<version>` return HTTP 200 and updated content (e.g. `curl -sI "https://<USER>.github.io/<REPO>/js/version.js?v=2.4"`).
+5. Commit and push. After GitHub Pages finishes publishing (1–2 minutes), spot-check that live shell URLs with `?v=<version>` return HTTP 200 and updated content (e.g. `curl -sI "https://<USER>.github.io/<REPO>/js/version.js?v=2.5"`).
 6. Because navigation is **cache-first**, existing users always receive a consistent HTML/CSS/JS set from one cache generation. They receive the new version when they tap the version button or on a cold start after the waiting Service Worker activates.
 
 > Never change `index.html`, CSS or JS without bumping `APP_VERSION` — cached users will stay on the old shell until a bump occurs.
@@ -179,6 +183,27 @@ To add or change theme colours: edit the `[data-theme="..."]` / `[data-sw="..."]
 - On Android the home-screen label may be shortened if the launcher limits the length of `QR & PromptPay`.
 
 ## Updates
+
+### v2.4 (2026-12-30)
+
+- **PromptPay financial correctness & docs:**
+  - Rejected leading-zero thousands-grouped amounts (`0,500`, `0,001`, `0,250`, `00,500`, `0,500.00`, `0.500,50`, `000,000.50`, `0,000`) by requiring a non-zero leading digit (`^[1-9]\d{0,2}`) on all three thousands-separator regexes in `parseAmount()`.
+  - Clarified `+66` explicit-`+` normalization applies on paste/drop/autofill or Generate (digits-only keystroke filter) and removed the erroneous landline claim in the Destination rules table (9-digit Thai landlines are not accepted).
+- **Service Worker & update reliability:**
+  - Scoped Cache-First navigation handling in `sw.js` strictly to the registration scope root and `index.html`, letting nested paths pass through to network.
+  - Removed the duplicate `'./'` entry from `APP_SHELL`.
+  - Fixed three `activateNewVersion()` update races: checking `reg.active` on uncontrolled/hard-reloaded tabs, waiting for `reg.update()` and verifying worker version before sending `SKIP_WAITING` to avoid activating a stale waiting worker, and avoiding premature abort when a superseded `installing` worker becomes `redundant`.
+  - Mapped `AbortError` update fetch timeouts to `ver.failed` instead of `ver.offline`.
+- **Accessibility, keyboard UX, layout & i18n:**
+  - Fixed Settings drawer radio groups to handle `change` (Firefox/Safari arrow keys), arrow `keydown` + `click` (Chromium arrow browsing without closing), pointer/Space click (including already-selected option), and `Enter` confirmation.
+  - Moved desktop `#popover` `focusout` listener onto `.qr-wrap` so `Shift+Tab` out of `#qrBtn` closes the popover.
+  - Added `width: max-content` to `.toast` so mobile toasts expand up to `min(92vw, 420px)` instead of shrinking to `50vw`.
+  - Removed `visibility: hidden` from `.toast`, cleared `#toast` `textContent` after fade-out, and reset duplicate visible messages so screen readers re-announce them.
+  - Stored `{ key, params }` state for `#toast` and `#status` so `renderDynamic()` re-translates active toasts (including sticky update toasts) and download status on EN/TH switches.
+  - Saved and restored `window.scrollY` across `openLayer()` / `closeLayer()` using `focus({ preventScroll: true })` (with fallback) and zero inline styles.
+- **Robustness & testing:**
+  - Guarded `!ctx` in `drawQr()` and wrapped `drawQr()` and `canvas.toDataURL()` inside `showQr()`'s `try/catch` (with guarded `canvas.toBlob`).
+  - Added zero-dependency Node.js regression test suites under `test/` (`test-promptpay.js`, `test-sw-update.js`, `test-ui-logic.js`), excluded from `sw.js` `APP_SHELL`.
 
 ### v2.3 (2026-12-27)
 

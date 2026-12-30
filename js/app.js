@@ -30,6 +30,7 @@
   var TARGET_PX = 1024;        // approximate size of the exported PNG
   var MAX_AMOUNT_INT_DIGITS = 7;           // 9,999,999.99 is the largest amount accepted
   var TOAST_MS = 3500;
+  var TOAST_CLEAR_MS = 250;    // clears #toast text after fade-out so duplicate messages re-announce
   var UPDATE_TIMEOUT_MS = 12000;   // keep the original 12 s deadline while the update flow polls for a new worker
 
   /* ---------- Elements ---------- */
@@ -62,9 +63,14 @@
   var mode = 'text';
   var result = null;            // the QR code currently on screen (see showQr)
   var errorState = null;        // { key, params } of the visible error, so it can be re-translated
+  var toastState = null;        // { key, params } of the active toast, so it can be re-translated
+  var statusState = null;       // { key, params } of the active download status, so it can be re-translated
   var openLayerName = null;     // 'drawer' | 'sheet' | null
+  var savedScrollY = 0;         // scroll position captured before opening a modal layer
   var statusTimer = null;
   var toastTimer = null;
+  var toastClearTimer = null;
+  var toastReplayTimer = null;
   var checkingUpdate = false;
   var lastWidth = window.innerWidth;   // used to tell a real rotation from a URL-bar resize
   var appReady = false;                // true once the first full render has run
@@ -280,6 +286,8 @@
     renderError();
     renderTargetInfo();
     renderResult();
+    renderStatus();
+    renderToast();
     if (el.versionBtn) {
       el.versionBtn.textContent = 'v' + APP_VERSION;
       el.versionBtn.setAttribute('aria-label', t('ver.aria', { v: 'v' + APP_VERSION }));
@@ -301,7 +309,7 @@
     storageFailed = true;
     if (!appReady || storageWarned) return;
     storageWarned = true;
-    toast(t('warn.storageFailed'));
+    toast('warn.storageFailed');
   }
   function lsSet(k, v) {
     try {
@@ -537,14 +545,14 @@
 
     if (hasComma && hasDot) {
       if (s.lastIndexOf(',') < s.lastIndexOf('.')) {
-        if (!/^\d{1,3}(,\d{3})+(\.\d{0,2})?$/.test(s)) return { ok: false };
+        if (!/^[1-9]\d{0,2}(,\d{3})+(\.\d{0,2})?$/.test(s)) return { ok: false };
         norm = s.replace(/,/g, '');
       } else {
-        if (!/^\d{1,3}(\.\d{3})+,\d{1,2}$/.test(s)) return { ok: false };
+        if (!/^[1-9]\d{0,2}(\.\d{3})+,\d{1,2}$/.test(s)) return { ok: false };
         norm = s.replace(/\./g, '').replace(',', '.');
       }
     } else if (hasComma) {
-      if (/^\d{1,3}(,\d{3})+$/.test(s)) {
+      if (/^[1-9]\d{0,2}(,\d{3})+$/.test(s)) {
         norm = s.replace(/,/g, '');
       } else if (/^\d+,\d{1,2}$/.test(s) || /^,\d{1,2}$/.test(s)) {
         norm = s.replace(',', '.');
@@ -634,6 +642,7 @@
     canvas.width = size;
     canvas.height = size;
     var ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable');
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, size, size);
     ctx.fillStyle = '#000000';
@@ -668,7 +677,9 @@
     if (openLayerName === 'sheet') closeLayer(false);
     el.result.hidden = true;
     el.qrImg.removeAttribute('src');
-    el.status.textContent = '';
+    clearTimeout(statusTimer);
+    statusState = null;
+    renderStatus();
     result = null;
   }
 
@@ -689,9 +700,11 @@
   }
 
   function showQr(text, meta) {
-    var qr;
+    var qr, canvas, dataUrl;
     try {
       qr = buildQr(text);
+      canvas = drawQr(qr);
+      dataUrl = canvas.toDataURL('image/png');
     } catch (err) {
       hideResult();
       return false;
@@ -700,20 +713,21 @@
     hideError();
     closePopover();
 
-    var canvas = drawQr(qr);
     result = {
       mode: meta.mode,
       text: text,
       fileName: meta.fileName,
       info: meta.info || null,
       blob: null,
-      dataUrl: canvas.toDataURL('image/png')
+      dataUrl: dataUrl
     };
     var mine = result;
-    canvas.toBlob(function (blob) { mine.blob = blob; }, 'image/png');
+    if (canvas.toBlob) canvas.toBlob(function (blob) { mine.blob = blob; }, 'image/png');
 
     el.qrImg.src = result.dataUrl;
-    el.status.textContent = '';
+    clearTimeout(statusTimer);
+    statusState = null;
+    renderStatus();
     renderResult();
     el.result.hidden = false;
 
@@ -846,10 +860,15 @@
     return !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
   }
 
-  function flashStatus(msg) {
-    el.status.textContent = msg;
+  function renderStatus() {
+    el.status.textContent = statusState ? t(statusState.key, statusState.params) : '';
+  }
+
+  function flashStatus(key, params) {
+    statusState = { key: key, params: params };
+    renderStatus();
     clearTimeout(statusTimer);
-    statusTimer = setTimeout(function () { el.status.textContent = ''; }, 3000);
+    statusTimer = setTimeout(function () { statusState = null; renderStatus(); }, 3000);
   }
 
   function dataUrlToBlob(dataUrl) {
@@ -884,9 +903,9 @@
       a.click();
       a.remove();
       setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
-      flashStatus(t('status.downloaded'));
+      flashStatus('status.downloaded');
     }).catch(function () {
-      flashStatus(t('status.downloadFail'));
+      flashStatus('status.downloadFail');
     });
   }
 
@@ -947,11 +966,14 @@
       download();
     });
 
-    el.popover.addEventListener('focusout', function (e) {
-      if (el.popover.hidden) return;
-      var next = e.relatedTarget;
-      if (!next || !next.closest || !next.closest('.qr-wrap')) closePopover(false);
-    });
+    var qrWrap = el.popover.parentNode;
+    if (qrWrap) {
+      qrWrap.addEventListener('focusout', function (e) {
+        if (el.popover.hidden) return;
+        var next = e.relatedTarget;
+        if (!next || !next.closest || !next.closest('.qr-wrap')) closePopover(false);
+      });
+    }
 
     document.addEventListener('click', function (e) {
       if (!el.popover.hidden && !e.target.closest('.qr-wrap')) closePopover();
@@ -965,9 +987,15 @@
     [el.topbar, el.main].forEach(function (node) { node.toggleAttribute('inert', on); });
   }
 
+  function focusWithoutScroll(node) {
+    if (!node || !node.focus) return;
+    try { node.focus({ preventScroll: true }); } catch (e) { node.focus(); }
+  }
+
   function openLayer(name) {
     if (openLayerName) closeLayer(false);
     closePopover();
+    savedScrollY = window.scrollY || window.pageYOffset || 0;
     lastWidth = window.innerWidth;
 
     var node = name === 'drawer' ? el.drawer : el.sheet;
@@ -1014,16 +1042,17 @@
     el.scrim.classList.remove('show');
     document.body.classList.remove('no-scroll');
     setBackgroundInert(false);
+    if (window.scrollTo) window.scrollTo(0, savedScrollY);
     el.menuBtn.setAttribute('aria-expanded', 'false');
     el.qrBtn.setAttribute('aria-expanded', 'false');
 
     if (restoreFocus !== false) {
       if (name === 'drawer') {
-        el.menuBtn.focus();
+        focusWithoutScroll(el.menuBtn);
       } else if (el.result && !el.result.hidden) {
-        el.qrBtn.focus();
+        focusWithoutScroll(el.qrBtn);
       } else {
-        el.generateBtn.focus();
+        focusWithoutScroll(el.generateBtn);
       }
     }
   }
@@ -1043,19 +1072,48 @@
       share();
     });
 
-    /* Menu choices. "click" (not "change") so that tapping the option that is already
-       selected still behaves the same way.
+    /* Menu choices. Bind "change" so arrow keys work across Firefox/Safari/Chromium without
+       prematurely closing the drawer, and "click" so tapping an already-selected Mode/Theme
+       option still closes the drawer.
          Language → menu stays open (the change is visible right away)
-         Mode, Theme → menu closes */
-    langRadios.forEach(function (r) {
-      r.addEventListener('click', function () { setLang(r.value, true); });
-    });
-    modeRadios.forEach(function (r) {
-      r.addEventListener('click', function () { setMode(r.value, true); closeLayer(); });
-    });
-    themeRadios.forEach(function (r) {
-      r.addEventListener('click', function () { applyTheme(r.value, true); closeLayer(); });
-    });
+         Mode, Theme → menu closes on pointer/Space/Enter, stays open during arrow browsing */
+    function bindRadioGroup(group, applyFn, closeOnActivate) {
+      var arrowNav = false;
+      var arrowTimer = null;
+      function clearArrowNav() {
+        arrowNav = false;
+        clearTimeout(arrowTimer);
+      }
+      group.forEach(function (r) {
+        r.addEventListener('mousedown', clearArrowNav);
+        r.addEventListener('keydown', function (e) {
+          var key = e && e.key;
+          if (key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight') {
+            arrowNav = true;
+            clearTimeout(arrowTimer);
+            arrowTimer = setTimeout(function () { arrowNav = false; }, 0);
+          } else if (closeOnActivate && key === 'Enter') {
+            e.preventDefault();
+            clearArrowNav();
+            applyFn(r.value, true);
+            closeLayer();
+          } else {
+            clearArrowNav();
+          }
+        });
+        r.addEventListener('change', function () {
+          applyFn(r.value, true);
+        });
+        r.addEventListener('click', function () {
+          if (arrowNav) return;
+          applyFn(r.value, true);
+          if (closeOnActivate) closeLayer();
+        });
+      });
+    }
+    bindRadioGroup(langRadios, setLang, false);
+    bindRadioGroup(modeRadios, setMode, true);
+    bindRadioGroup(themeRadios, applyTheme, true);
 
     document.addEventListener('keydown', function (e) {
       if (e.key !== 'Escape') return;
@@ -1093,11 +1151,34 @@
   /* ======================================================================
      Toast + version check (top-right "vX.Y" button)
      ====================================================================== */
-  function toast(msg, sticky) {
-    el.toast.textContent = msg;
-    el.toast.classList.add('show');
+  function renderToast() {
+    el.toast.textContent = toastState ? t(toastState.key, toastState.params) : '';
+  }
+
+  function toast(key, params, sticky) {
+    if (typeof params === 'boolean') { sticky = params; params = undefined; }
+    var nextMsg = t(key, params);
+    var sameVisible = nextMsg !== '' && el.toast.textContent === nextMsg;
     clearTimeout(toastTimer);
-    if (!sticky) toastTimer = setTimeout(function () { el.toast.classList.remove('show'); }, TOAST_MS);
+    clearTimeout(toastClearTimer);
+    clearTimeout(toastReplayTimer);
+    toastState = { key: key, params: params };
+    if (sameVisible) {
+      el.toast.textContent = '';
+      toastReplayTimer = setTimeout(renderToast, 20);
+    } else {
+      renderToast();
+    }
+    el.toast.classList.add('show');
+    if (!sticky) {
+      toastTimer = setTimeout(function () {
+        el.toast.classList.remove('show');
+        toastClearTimer = setTimeout(function () {
+          toastState = null;
+          renderToast();
+        }, TOAST_CLEAR_MS);
+      }, TOAST_MS);
+    }
   }
 
   /* Read the version number that is on the server right now (never from any cache).
@@ -1121,11 +1202,10 @@
       );
   }
 
-  /* Ask the active Service Worker controller which APP_VERSION it is running.
-     Resolves null if unsupported, no controller, or pre-v2.3 worker times out. */
-  function queryControllerVersion(timeoutMs) {
-    var ctrl = navigator.serviceWorker && navigator.serviceWorker.controller;
-    if (!ctrl || !window.MessageChannel) return Promise.resolve(null);
+  /* Ask a Service Worker which APP_VERSION it is running.
+     Resolves null if unsupported, missing worker, or pre-v2.3 worker times out. */
+  function queryWorkerVersion(worker, timeoutMs) {
+    if (!worker || !window.MessageChannel) return Promise.resolve(null);
     return new Promise(function (resolve) {
       var done = false;
       var ch = new MessageChannel();
@@ -1142,7 +1222,7 @@
         finish(v);
       };
       try {
-        ctrl.postMessage({ type: 'GET_VERSION' }, [ch.port2]);
+        worker.postMessage({ type: 'GET_VERSION' }, [ch.port2]);
       } catch (e) {
         finish(null);
       }
@@ -1150,55 +1230,72 @@
   }
 
   /* Make the new files active. Resolves true when it is safe to reload, false if it did not finish.
-     If another tab already activated the target version, reload right away instead of hanging.
-     Otherwise poll while waiting, and send SKIP_WAITING once to each installed/waiting worker. */
+     If another tab already activated the target version (or reg.active already runs it on an
+     uncontrolled/hard-reloaded tab), reload right away instead of hanging. Otherwise wait for
+     reg.update() to settle before activating a matching waiting/installed worker. */
   function activateNewVersion(remote) {
     if (!('serviceWorker' in navigator) || location.protocol === 'file:') return Promise.resolve(true);
-    return queryControllerVersion(500).then(function (activeVer) {
+    var ctrl = navigator.serviceWorker.controller;
+    return queryWorkerVersion(ctrl, 500).then(function (activeVer) {
       if (activeVer && remote && activeVer === remote) return true;
       return navigator.serviceWorker.getRegistration().then(function (reg) {
         if (!reg) return true;                    // no Service Worker: a plain reload is all there is
-        return new Promise(function (resolve) {
-          var settled = false;
-          var armed = [];
-          var timer = setTimeout(function () { done(false); }, UPDATE_TIMEOUT_MS);
-          var poll = setInterval(tick, 250);
+        var checkActive = (reg.active && reg.active !== ctrl)
+          ? queryWorkerVersion(reg.active, 500)
+          : Promise.resolve(null);
+        return checkActive.then(function (regActiveVer) {
+          if (regActiveVer && remote && regActiveVer === remote) return true;
+          return new Promise(function (resolve) {
+            var settled = false;
+            var updateSettled = false;
+            var armed = [];
+            var timer = setTimeout(function () { done(false); }, UPDATE_TIMEOUT_MS);
+            var poll = setInterval(tick, 250);
 
-          function done(ok) {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            clearInterval(poll);
-            installFailureHandler = null;
-            navigator.serviceWorker.removeEventListener('controllerchange', onChange);
-            resolve(ok);
-          }
-          function onChange() { done(true); }
-
-          function arm(worker) {
-            if (!worker || armed.indexOf(worker) !== -1) return;
-            armed.push(worker);
-            if (worker.state === 'installed') {
-              worker.postMessage({ type: 'SKIP_WAITING' });
-              return;
+            function done(ok) {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              clearInterval(poll);
+              installFailureHandler = null;
+              navigator.serviceWorker.removeEventListener('controllerchange', onChange);
+              resolve(ok);
             }
-            worker.addEventListener('statechange', function () {
-              if (this.state === 'installed') this.postMessage({ type: 'SKIP_WAITING' });
-              else if (this.state === 'redundant') done(false);
-            });
-          }
+            function onChange() { done(true); }
 
-          function tick() {
-            if (settled) return;
-            if (reg.waiting) arm(reg.waiting);
-            if (reg.installing) arm(reg.installing);
-            if (!reg.active && !reg.waiting && !reg.installing) done(true);   // nothing to activate
-          }
+            function activateWorker(worker) {
+              queryWorkerVersion(worker, 500).then(function (wVer) {
+                if (settled) return;
+                if (wVer && remote && wVer !== remote) return;
+                if (worker.state === 'installed') worker.postMessage({ type: 'SKIP_WAITING' });
+              });
+            }
 
-          navigator.serviceWorker.addEventListener('controllerchange', onChange);
-          installFailureHandler = function () { done(false); };   // the worker says install failed
-          tick();
-          reg.update().then(tick).catch(function () { done(false); });
+            function arm(worker) {
+              if (!worker || armed.indexOf(worker) !== -1) return;
+              armed.push(worker);
+              if (worker.state === 'installed') {
+                activateWorker(worker);
+                return;
+              }
+              worker.addEventListener('statechange', function () {
+                if (this.state === 'installed') activateWorker(this);
+                else if (this.state === 'redundant' && updateSettled && !reg.installing && !reg.waiting) done(false);
+              });
+            }
+
+            function tick() {
+              if (settled) return;
+              if (reg.installing) arm(reg.installing);
+              if (updateSettled && !reg.installing && reg.waiting) arm(reg.waiting);
+              if (updateSettled && !reg.active && !reg.waiting && !reg.installing) done(true);   // nothing to activate
+            }
+
+            navigator.serviceWorker.addEventListener('controllerchange', onChange);
+            installFailureHandler = function () { done(false); };   // the worker says install failed
+            tick();
+            reg.update().then(function () { updateSettled = true; tick(); }).catch(function () { done(false); });
+          });
         });
       });
     });
@@ -1220,22 +1317,22 @@
     };
 
     if (navigator.onLine === false) {
-      toast(t('ver.offline'));
+      toast('ver.offline');
       finish();
       return;
     }
-    toast(t('ver.checking'), true);
+    toast('ver.checking', true);
 
     fetchRemoteVersion().then(function (remote) {
       if (remote === APP_VERSION) {
-        toast(t('ver.latest'));
+        toast('ver.latest');
         finish();
         return;
       }
-      toast(t('ver.updating', { v: 'v' + remote }), true);
+      toast('ver.updating', { v: 'v' + remote }, true);
       return activateNewVersion(remote).then(function (ok) {
         if (!ok) {
-          toast(t('ver.updateFailed'));
+          toast('ver.updateFailed');
           finish();
           return;
         }
@@ -1244,8 +1341,9 @@
         location.reload();
       });
     }).catch(function (err) {
-      var networkDown = !(err && err.kind);         // fetch itself failed → offline / unreachable
-      toast(t(networkDown && location.protocol !== 'file:' ? 'ver.offline' : 'ver.failed'));
+      var isTimeout = !!(err && err.name === 'AbortError');
+      var networkDown = !(err && err.kind) && !isTimeout;   // fetch failed (not HTTP/parse/timeout) → offline
+      toast(networkDown && location.protocol !== 'file:' ? 'ver.offline' : 'ver.failed');
       finish();
     });
   }
@@ -1258,7 +1356,8 @@
       sessionStorage.removeItem(KEY.updated);
     } catch (e) { return; }
     if (!from) return;
-    toast(from === APP_VERSION ? t('ver.updated', { v: 'v' + APP_VERSION }) : t('ver.updateFailed'));
+    if (from === APP_VERSION) toast('ver.updated', { v: 'v' + APP_VERSION });
+    else toast('ver.updateFailed');
   }
 
   /* ======================================================================
@@ -1289,7 +1388,7 @@
     appReady = true;
     if (storageFailed && !storageWarned) {
       storageWarned = true;
-      toast(t('warn.storageFailed'));
+      toast('warn.storageFailed');
     }
   }
 

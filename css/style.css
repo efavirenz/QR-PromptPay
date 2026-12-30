@@ -450,6 +450,7 @@ input[type="text"]:focus {
   left: 50%;
   bottom: calc(env(safe-area-inset-bottom, 0px) + 24px);
   z-index: 70;
+  width: max-content;
   max-width: min(92vw, 420px);
   padding: 12px 18px;
   font-weight: 650;
@@ -459,16 +460,13 @@ input[type="text"]:focus {
   border-radius: 14px;
   box-shadow: 0 8px 28px rgba(0, 0, 0, .3);
   opacity: 0;
-  visibility: hidden;
   pointer-events: none;
   transform: translate(-50%, 8px);
-  transition: opacity .2s ease, transform .2s ease, visibility 0s linear .2s;
+  transition: opacity .2s ease, transform .2s ease;
 }
 .toast.show {
   opacity: 1;
-  visibility: visible;
   transform: translate(-50%, 0);
-  transition-delay: 0s;
 }
 
 /* ---------- Backdrop ---------- */
